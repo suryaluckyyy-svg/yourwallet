@@ -267,7 +267,6 @@ function apiCreateBill(token, payload) {
     if (isNaN(remindDays) || remindDays < 0) remindDays = 3;
 
     if (title.length < 2) return { success: false, error: 'Nama tagihan minimal 2 karakter.' };
-    if (!walletId || !categoryId) return { success: false, error: 'Wallet dan kategori wajib dipilih.' };
     if (amount <= 0) return { success: false, error: 'Nominal tagihan harus lebih dari 0.' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return { success: false, error: 'Tanggal jatuh tempo tidak valid.' };
 
@@ -316,12 +315,23 @@ function apiPayBill(token, billId) {
       }
     }
     if (targetRow === -1) return { success: false, error: 'Tagihan tidak ditemukan.' };
+    if (!billRow[COL_BILLS.WALLET_ID]) {
+      return { success: false, error: 'Tagihan ini tidak terhubung ke Wallet. Gunakan kotak contreng untuk menandai lunas.' };
+    }
+
+    var catId = billRow[COL_BILLS.CATEGORY_ID];
+    if (!catId) {
+      var cats = ensureUserCategories(user.userId);
+      for (var c = 0; c < cats.length; c++) {
+        if (cats[c].type === 'EXPENSE') { catId = cats[c].categoryId; break; }
+      }
+    }
 
     var todayStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
     var trxRes = createTransactionInternal(user, {
       type: 'EXPENSE',
       walletId: billRow[COL_BILLS.WALLET_ID],
-      categoryId: billRow[COL_BILLS.CATEGORY_ID],
+      categoryId: catId,
       amount: parseNumericSafe(billRow[COL_BILLS.AMOUNT]),
       trxDate: todayStr,
       note: 'Bayar Tagihan: ' + billRow[COL_BILLS.TITLE],
@@ -346,6 +356,89 @@ function apiPayBill(token, billId) {
     invalidateUserCache(user.userId);
 
     return { success: true, trxId: trxRes.trxId };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Centang / batal centang status tagihan (PAID <-> UNPAID) secara manual.
+ */
+function apiToggleBillCheck(token, billId) {
+  try {
+    var user = requireAuth(token);
+    var cleanId = String(billId || '').trim();
+    if (!cleanId) return { success: false, error: 'billId tidak valid.' };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var billSheet = getOrCreateSheet('Bills');
+      var lastRow = billSheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Tagihan tidak ditemukan.' };
+
+      var rows = billSheet.getRange(2, 1, lastRow - 1, 11).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_BILLS.BILL_ID] === cleanId) {
+          if (rows[i][COL_BILLS.USER_ID] !== user.userId) {
+            return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          }
+          var rowNum = i + 2;
+          var prevStatus = rows[i][COL_BILLS.STATUS];
+          var nextStatus = prevStatus === 'PAID' ? 'UNPAID' : 'PAID';
+          var nowStr = getJakartaTimestamp();
+          billSheet.getRange(rowNum, COL_BILLS.STATUS + 1).setValue(nextStatus);
+          if (nextStatus === 'PAID') {
+            billSheet.getRange(rowNum, COL_BILLS.LAST_PAID_AT + 1).setValue(nowStr);
+          }
+          writeAuditLog(user.userId, 'Bills', cleanId, 'TOGGLE_BILL', { status: prevStatus }, { status: nextStatus });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true, status: nextStatus };
+        }
+      }
+      return { success: false, error: 'Tagihan tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Menghapus tagihan dari daftar.
+ */
+function apiDeleteBill(token, billId) {
+  try {
+    var user = requireAuth(token);
+    var cleanId = String(billId || '').trim();
+    if (!cleanId) return { success: false, error: 'billId tidak valid.' };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var billSheet = getOrCreateSheet('Bills');
+      var lastRow = billSheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Tagihan tidak ditemukan.' };
+
+      var rows = billSheet.getRange(2, 1, lastRow - 1, 11).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_BILLS.BILL_ID] === cleanId) {
+          if (rows[i][COL_BILLS.USER_ID] !== user.userId) {
+            return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          }
+          billSheet.deleteRow(i + 2);
+          writeAuditLog(user.userId, 'Bills', cleanId, 'DELETE_BILL', { title: rows[i][COL_BILLS.TITLE] }, null);
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Tagihan tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
   } catch (err) {
     return { success: false, error: err.message };
   }
