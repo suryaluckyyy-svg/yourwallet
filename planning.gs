@@ -799,3 +799,236 @@ function apiUpdateInvestmentValue(token, payload) {
   }
 }
 
+/**
+ * Endpoint: Menghapus Budget kategori.
+ */
+function apiDeleteBudget(token, budgetId) {
+  try {
+    var user = requireAuth(token);
+    var cleanId = String(budgetId || '').trim();
+    if (!cleanId) return { success: false, error: 'budgetId tidak valid.' };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Budgets');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Budget tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 6).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_BUDGETS.BUDGET_ID] === cleanId) {
+          if (rows[i][COL_BUDGETS.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          sheet.deleteRow(i + 2);
+          writeAuditLog(user.userId, 'Budgets', cleanId, 'DELETE_BUDGET', { categoryId: rows[i][COL_BUDGETS.CATEGORY_ID] }, null);
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Budget tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Mengedit detail Tagihan (Bill).
+ */
+function apiUpdateBill(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var billId = String((payload && payload.billId) || '').trim();
+    var title = String((payload && payload.title) || '').trim();
+    var walletId = String((payload && payload.walletId) || '').trim();
+    var categoryId = String((payload && payload.categoryId) || '').trim();
+    var amount = parseNumericSafe(payload && payload.amount);
+    var dueDate = String((payload && payload.dueDate) || '').trim();
+    var frequency = String((payload && payload.frequency) || 'MONTHLY').trim().toUpperCase();
+
+    if (!billId) return { success: false, error: 'billId wajib diisi.' };
+    if (title.length < 2) return { success: false, error: 'Nama tagihan minimal 2 karakter.' };
+    if (amount <= 0) return { success: false, error: 'Nominal tagihan harus lebih dari 0.' };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return { success: false, error: 'Tanggal jatuh tempo tidak valid.' };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Bills');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Tagihan tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 11).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_BILLS.BILL_ID] === billId) {
+          if (rows[i][COL_BILLS.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          var rowNum = i + 2;
+          sheet.getRange(rowNum, COL_BILLS.TITLE + 1).setValue(title);
+          sheet.getRange(rowNum, COL_BILLS.WALLET_ID + 1).setValue(walletId);
+          sheet.getRange(rowNum, COL_BILLS.CATEGORY_ID + 1).setValue(categoryId);
+          sheet.getRange(rowNum, COL_BILLS.AMOUNT + 1).setValue(amount);
+          sheet.getRange(rowNum, COL_BILLS.DUE_DATE + 1).setValue(dueDate);
+          sheet.getRange(rowNum, COL_BILLS.FREQUENCY + 1).setValue(frequency);
+          writeAuditLog(user.userId, 'Bills', billId, 'EDIT_BILL', null, { title: title, amount: amount, dueDate: dueDate });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Tagihan tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Mengedit detail Utang / Piutang (Debt).
+ */
+function apiUpdateDebt(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var debtId = String((payload && payload.debtId) || '').trim();
+    var personName = String((payload && payload.personName) || '').trim();
+    var debtType = String((payload && payload.debtType) || 'PAYABLE').trim().toUpperCase();
+    var totalAmount = parseNumericSafe(payload && payload.totalAmount);
+    var dueDate = String((payload && payload.dueDate) || '').trim();
+    var walletId = String((payload && payload.walletId) || '').trim();
+
+    if (!debtId || personName.length < 2 || totalAmount <= 0) {
+      return { success: false, error: 'Data utang/piutang tidak valid.' };
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Debts');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Data tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 10).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_DEBTS.DEBT_ID] === debtId) {
+          if (rows[i][COL_DEBTS.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          var rowNum = i + 2;
+          var paidAmt = parseNumericSafe(rows[i][COL_DEBTS.PAID_AMOUNT]);
+          var status = paidAmt >= totalAmount ? 'PAID' : (paidAmt > 0 ? 'PARTIAL' : 'OPEN');
+          sheet.getRange(rowNum, COL_DEBTS.PERSON_NAME + 1).setValue(personName);
+          sheet.getRange(rowNum, COL_DEBTS.DEBT_TYPE + 1).setValue(debtType);
+          sheet.getRange(rowNum, COL_DEBTS.TOTAL_AMOUNT + 1).setValue(totalAmount);
+          sheet.getRange(rowNum, COL_DEBTS.DUE_DATE + 1).setValue(dueDate);
+          sheet.getRange(rowNum, COL_DEBTS.WALLET_ID + 1).setValue(walletId);
+          sheet.getRange(rowNum, COL_DEBTS.STATUS + 1).setValue(status);
+          writeAuditLog(user.userId, 'Debts', debtId, 'EDIT_DEBT', null, { personName: personName, totalAmount: totalAmount });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Data tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Mengedit kantong Tabungan (Saving).
+ */
+function apiUpdateSaving(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var savingId = String((payload && payload.savingId) || '').trim();
+    var title = String((payload && payload.title) || '').trim();
+    var walletId = String((payload && payload.walletId) || '').trim();
+    var targetAmount = parseNumericSafe(payload && payload.targetAmount);
+    var targetDate = String((payload && payload.targetDate) || '').trim();
+
+    if (!savingId || title.length < 2 || targetAmount <= 0) {
+      return { success: false, error: 'Data tabungan tidak valid.' };
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Savings');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Tabungan tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 8).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_SAVINGS.SAVING_ID] === savingId) {
+          if (rows[i][COL_SAVINGS.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          var rowNum = i + 2;
+          var curAmt = parseNumericSafe(rows[i][COL_SAVINGS.CURRENT_AMOUNT]);
+          var status = curAmt >= targetAmount ? 'COMPLETED' : 'ACTIVE';
+          sheet.getRange(rowNum, COL_SAVINGS.TITLE + 1).setValue(title);
+          sheet.getRange(rowNum, COL_SAVINGS.WALLET_ID + 1).setValue(walletId);
+          sheet.getRange(rowNum, COL_SAVINGS.TARGET_AMOUNT + 1).setValue(targetAmount);
+          sheet.getRange(rowNum, COL_SAVINGS.TARGET_DATE + 1).setValue(targetDate);
+          sheet.getRange(rowNum, COL_SAVINGS.STATUS + 1).setValue(status);
+          writeAuditLog(user.userId, 'Savings', savingId, 'EDIT_SAVING', null, { title: title, targetAmount: targetAmount });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Tabungan tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Mengedit detail aset Investasi.
+ */
+function apiUpdateInvestment(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var investId = String((payload && payload.investId) || '').trim();
+    var assetName = String((payload && payload.assetName) || '').trim();
+    var assetType = String((payload && payload.assetType) || 'STOCK').trim().toUpperCase();
+    var investedAmount = parseNumericSafe(payload && payload.investedAmount);
+    var currentValue = parseNumericSafe(payload && payload.currentValue);
+
+    if (!investId || assetName.length < 2 || investedAmount <= 0 || currentValue < 0) {
+      return { success: false, error: 'Data investasi tidak valid.' };
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Investments');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Aset tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 9).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_INVEST.INVEST_ID] === investId) {
+          if (rows[i][COL_INVEST.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          var rowNum = i + 2;
+          sheet.getRange(rowNum, COL_INVEST.ASSET_NAME + 1).setValue(assetName);
+          sheet.getRange(rowNum, COL_INVEST.ASSET_TYPE + 1).setValue(assetType);
+          sheet.getRange(rowNum, COL_INVEST.INVESTED_AMOUNT + 1).setValue(investedAmount);
+          sheet.getRange(rowNum, COL_INVEST.CURRENT_VALUE + 1).setValue(currentValue);
+          sheet.getRange(rowNum, COL_INVEST.UPDATED_AT + 1).setValue(getJakartaTimestamp());
+          writeAuditLog(user.userId, 'Investments', investId, 'EDIT_INVESTMENT', null, { assetName: assetName, investedAmount: investedAmount, currentValue: currentValue });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Aset tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
