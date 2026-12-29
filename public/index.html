@@ -3469,7 +3469,10 @@
           '<div style="font-size:16px;font-weight:700;">Riwayat Transaksi &amp; Transfer</div>' +
           '<div style="font-size:13px;color:var(--text-secondary);">Saldo wallet diperbarui otomatis &amp; tercatat di AuditLogs.</div>' +
         '</div>' +
-        '<button type="button" class="btn btn-primary" data-action="open-create-trx">+ Catat Transaksi</button>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary" data-action="open-categories-modal">Kelola Kategori</button>' +
+          '<button type="button" class="btn btn-primary" data-action="open-create-trx">+ Catat Transaksi</button>' +
+        '</div>' +
       '</div>' +
       '<div class="filter-bar">' +
         '<input type="text" class="form-control" id="trxSearch" placeholder="Cari catatan / ID..." value="' + escapeHtml(f.search) + '" />' +
@@ -3522,6 +3525,122 @@
       }, { rootMargin: '80px' });
       AppState.trxObserver.observe(loadMoreBtn);
     }
+  }
+
+  function openCategoriesModal() {
+    var cats = (AppState.trxMeta && AppState.trxMeta.categories) || [];
+    renderCategoriesModalContent(cats);
+    if (hasGasBackend()) {
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (res && res.success) {
+            AppState.trxMeta.categories = res.categories || [];
+            renderCategoriesModalContent(AppState.trxMeta.categories);
+          }
+        })
+        .withFailureHandler(function() {})
+        .apiGetCategories(AppState.token);
+    }
+  }
+
+  function renderCategoriesModalContent(cats) {
+    var listHtml = '';
+    for (var i = 0; i < cats.length; i++) {
+      var c = cats[i];
+      listHtml += '<div class="mini-wallet-row">' +
+        '<div style="display:flex;align-items:center;gap:8px;min-width:0;">' +
+          '<span style="width:12px;height:12px;border-radius:50%;background:' + escapeHtml(c.color || '#0f766e') + ';flex-shrink:0;"></span>' +
+          '<div style="min-width:0;"><div style="font-weight:600;">' + escapeHtml(c.name) + '</div>' +
+          '<div class="wallet-meta">' + escapeHtml(c.type) + '</div></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-category" data-id="' + escapeHtml(c.categoryId) + '">Edit</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="delete-category" data-id="' + escapeHtml(c.categoryId) + '" aria-label="Hapus">&times;</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    var bodyHtml = '' +
+      '<form id="catForm" onsubmit="event.preventDefault();" style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border-color);">' +
+        '<input type="hidden" id="catEditId" value="" />' +
+        '<div style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:8px;">' +
+          '<input class="form-control" type="text" id="catNameInput" placeholder="Nama kategori baru..." required />' +
+          '<input type="color" id="catColorInput" value="#0f766e" style="width:42px;height:36px;padding:2px;border:1px solid var(--border-color);border-radius:8px;background:#fff;cursor:pointer;" />' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;">' +
+          '<select class="form-control" id="catTypeInput"><option value="EXPENSE">EXPENSE (Pengeluaran)</option><option value="INCOME">INCOME (Pemasukan)</option></select>' +
+          '<button type="submit" id="btnSaveCat" class="btn btn-primary" style="white-space:nowrap;">+ Tambah</button>' +
+        '</div>' +
+      '</form>' +
+      '<div style="max-height:45vh;overflow-y:auto;">' + (listHtml || '<p style="font-size:12px;color:var(--text-secondary);">Belum ada kategori.</p>') + '</div>';
+
+    openModal('Kelola Kategori', bodyHtml);
+
+    document.getElementById('catForm').addEventListener('submit', function() {
+      var editId = String(document.getElementById('catEditId').value || '').trim();
+      var payload = {
+        name: document.getElementById('catNameInput').value,
+        type: document.getElementById('catTypeInput').value,
+        color: document.getElementById('catColorInput').value
+      };
+      var btn = document.getElementById('btnSaveCat');
+      btn.disabled = true;
+
+      var onDone = function(res) {
+        btn.disabled = false;
+        if (res && res.success) {
+          delete AppState.cache.transactions;
+          delete AppState.cache.planning;
+          delete AppState.cache.dashboard;
+          loadTransactions(false);
+          openCategoriesModal();
+          showToast(editId ? 'Kategori diperbarui.' : 'Kategori ditambahkan.', 'success');
+        } else {
+          showToast((res && res.error) || 'Gagal menyimpan kategori.', 'error');
+        }
+      };
+      var onFail = function(err) { btn.disabled = false; showToast(err.message, 'error'); };
+
+      if (editId) {
+        payload.categoryId = editId;
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiUpdateCategory(AppState.token, payload);
+      } else {
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiCreateCategory(AppState.token, payload);
+      }
+    });
+  }
+
+  function startEditCategory(catId) {
+    var cats = (AppState.trxMeta && AppState.trxMeta.categories) || [];
+    for (var i = 0; i < cats.length; i++) {
+      if (cats[i].categoryId === catId) {
+        document.getElementById('catEditId').value = cats[i].categoryId;
+        document.getElementById('catNameInput').value = cats[i].name;
+        document.getElementById('catTypeInput').value = cats[i].type;
+        document.getElementById('catColorInput').value = /^#[0-9a-fA-F]{6}$/.test(cats[i].color) ? cats[i].color : '#0f766e';
+        document.getElementById('btnSaveCat').textContent = 'Simpan';
+        document.getElementById('catNameInput').focus();
+        break;
+      }
+    }
+  }
+
+  function handleDeleteCategory(catId) {
+    if (!hasGasBackend()) return;
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.success) {
+          delete AppState.cache.transactions;
+          delete AppState.cache.planning;
+          loadTransactions(false);
+          openCategoriesModal();
+          showToast('Kategori dihapus.', 'success');
+        } else {
+          showToast((res && res.error) || 'Gagal menghapus kategori.', 'error');
+        }
+      })
+      .withFailureHandler(function(err) { showToast(err.message, 'error'); })
+      .apiDeleteCategory(AppState.token, catId);
   }
 
   function openTransactionModal() {
@@ -3735,6 +3854,9 @@
       else if (action === 'edit-wallet') openWalletModal(findWalletInCache(id));
       else if (action === 'archive-wallet') handleArchiveWallet(id);
       else if (action === 'open-create-trx') openTransactionModal();
+      else if (action === 'open-categories-modal') openCategoriesModal();
+      else if (action === 'edit-category') startEditCategory(id);
+      else if (action === 'delete-category') handleDeleteCategory(id);
       else if (action === 'load-more-trx') {
         AppState.trxFilters.offset += AppState.trxFilters.limit;
         loadTransactions(true);
