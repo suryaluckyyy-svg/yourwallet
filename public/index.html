@@ -1210,10 +1210,10 @@
             if (onErr) onErr(new Error('Tempel URL Web App Google Apps Script (/exec) terlebih dahulu di kotak atas.'));
             return;
           }
-          fetch(url, {
+          fetch('/api/gas', {
             method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ rpcFunction: String(prop), rpcArgs: args })
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gasUrl: url, rpcFunction: String(prop), rpcArgs: args })
           })
           .then(function(r) { return r.json(); })
           .then(function(data) { if (onOk) onOk(data); })
