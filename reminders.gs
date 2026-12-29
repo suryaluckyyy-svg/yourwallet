@@ -315,6 +315,95 @@ function apiCreateRecurringRule(token, payload) {
 }
 
 /**
+ * Endpoint: Mengedit Recurring Rule yang sudah ada.
+ */
+function apiUpdateRecurringRule(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var ruleId = String((payload && payload.ruleId) || '').trim();
+    var walletId = String((payload && payload.walletId) || '').trim();
+    var type = String((payload && payload.type) || 'EXPENSE').trim().toUpperCase();
+    var categoryId = String((payload && payload.categoryId) || '').trim();
+    var amount = parseNumericSafe(payload && payload.amount);
+    var interval = String((payload && payload.interval) || 'MONTHLY').trim().toUpperCase();
+    var nextRunDate = String((payload && payload.nextRunDate) || '').trim();
+    var note = String((payload && payload.note) || '').trim();
+    var isActive = (payload && payload.isActive === false) ? 'FALSE' : 'TRUE';
+
+    if (!ruleId || !walletId || !categoryId || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(nextRunDate)) {
+      return { success: false, error: 'Data transaksi rutin tidak valid.' };
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('RecurringRules');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Aturan rutin tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 10).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_RECURRING.RULE_ID] === ruleId) {
+          if (rows[i][COL_RECURRING.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          var rowNum = i + 2;
+          sheet.getRange(rowNum, COL_RECURRING.WALLET_ID + 1).setValue(walletId);
+          sheet.getRange(rowNum, COL_RECURRING.TYPE + 1).setValue(type);
+          sheet.getRange(rowNum, COL_RECURRING.CATEGORY_ID + 1).setValue(categoryId);
+          sheet.getRange(rowNum, COL_RECURRING.AMOUNT + 1).setValue(amount);
+          sheet.getRange(rowNum, COL_RECURRING.INTERVAL + 1).setValue(interval);
+          sheet.getRange(rowNum, COL_RECURRING.NEXT_RUN_DATE + 1).setValue(nextRunDate);
+          sheet.getRange(rowNum, COL_RECURRING.IS_ACTIVE + 1).setValue(isActive);
+          sheet.getRange(rowNum, COL_RECURRING.NOTE + 1).setValue(note);
+          writeAuditLog(user.userId, 'RecurringRules', ruleId, 'EDIT_RECURRING', null, { amount: amount, interval: interval });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Aturan rutin tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Menghapus Recurring Rule.
+ */
+function apiDeleteRecurringRule(token, ruleId) {
+  try {
+    var user = requireAuth(token);
+    var cleanId = String(ruleId || '').trim();
+    if (!cleanId) return { success: false, error: 'ruleId tidak valid.' };
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('RecurringRules');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Aturan rutin tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 10).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_RECURRING.RULE_ID] === cleanId) {
+          if (rows[i][COL_RECURRING.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          sheet.deleteRow(i + 2);
+          writeAuditLog(user.userId, 'RecurringRules', cleanId, 'DELETE_RECURRING', null, null);
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Aturan rutin tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
  * Endpoint: Menjalankan cek pengingat & recurring untuk user saat ini.
  */
 function apiRunRemindersNow(token) {
