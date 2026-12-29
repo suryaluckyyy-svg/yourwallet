@@ -942,18 +942,28 @@
     }
   }
 
-  /* Mobile 360px Optimization (<= 480px) */
+  /* Mobile Compact Precision (<= 480px) */
   @media (max-width: 480px) {
     .auth-wrapper {
       padding: 12px;
     }
     .auth-card {
-      padding: 22px 16px;
+      padding: 20px 16px;
+    }
+    .topbar {
+      min-height: 50px;
+      padding: 8px 12px;
+      border-bottom-left-radius: 16px;
+      border-bottom-right-radius: 16px;
+    }
+    .topbar-title {
+      font-size: 15px;
     }
     .content-area {
       max-width: none;
       margin: 0;
-      padding: 14px 12px 24px;
+      padding: 10px 10px 18px;
+      font-size: 12px;
     }
     .topbar-left .status-badge {
       display: none;
@@ -962,23 +972,58 @@
       display: none;
     }
     .user-pill {
-      padding: 5px 9px;
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    .btn {
+      padding: 7px 11px;
       font-size: 12px;
+    }
+    .btn-sm {
+      padding: 5px 9px;
+      font-size: 11px;
+    }
+    .form-control {
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+    .card {
+      padding: 12px;
+      border-radius: 12px;
     }
     .metrics-grid,
     .metrics-grid-4 {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .metric-header {
+      margin-bottom: 4px;
+    }
+    .metric-label {
+      font-size: 11px;
     }
     .metric-value {
-      font-size: 16px;
+      font-size: 14px;
+    }
+    .metric-sub {
+      font-size: 10px;
+      margin-top: 3px;
+    }
+    .dash-split-grid {
+      gap: 10px;
+      margin-bottom: 12px;
     }
     .filter-bar {
       grid-template-columns: 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
     }
     .section-header {
       flex-direction: column;
       align-items: stretch;
+      gap: 8px;
+      margin-bottom: 12px;
     }
     .section-header > div:last-child,
     .section-header > button {
@@ -986,24 +1031,29 @@
     }
     .trx-table th,
     .trx-table td {
-      padding: 8px 6px;
+      padding: 7px 6px;
       font-size: 11px;
     }
     .cal-cell {
-      min-height: 48px;
+      min-height: 44px;
       padding: 3px;
       font-size: 9px;
     }
-    .modal-body {
-      padding: 16px;
+    .mobile-bottom-nav {
+      min-height: 54px;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      border-top-left-radius: 16px;
+      border-top-right-radius: 16px;
     }
-  }
-
-  /* Ultra-narrow Mobile (320px - 359px) */
-  @media (max-width: 359px) {
-    .metrics-grid,
-    .metrics-grid-4 {
-      grid-template-columns: 1fr;
+    .mobile-nav-btn {
+      font-size: 10px;
+      padding: 4px 2px;
+    }
+    .mobile-nav-btn.active {
+      padding: 5px 6px;
+    }
+    .modal-body {
+      padding: 14px;
     }
   }
 </style>
