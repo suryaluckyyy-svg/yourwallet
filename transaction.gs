@@ -518,3 +518,143 @@ function apiDeleteTransaction(token, trxId) {
   }
 }
 
+/**
+ * Endpoint: Mengambil seluruh kategori milik user.
+ */
+function apiGetCategories(token) {
+  try {
+    var user = requireAuth(token);
+    var cached = getCachedUserPayload(user.userId, 'cats');
+    if (cached) return cached;
+    var categories = ensureUserCategories(user.userId);
+    var res = { success: true, categories: categories };
+    setCachedUserPayload(user.userId, 'cats', res, 300);
+    return res;
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Menambah kategori baru milik user.
+ */
+function apiCreateCategory(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var name = String((payload && payload.name) || '').trim();
+    var type = String((payload && payload.type) || 'EXPENSE').trim().toUpperCase();
+    var color = String((payload && payload.color) || '#0f766e').trim();
+
+    if (name.length < 2) return { success: false, error: 'Nama kategori minimal 2 karakter.' };
+    if (type !== 'INCOME' && type !== 'EXPENSE') return { success: false, error: 'Tipe kategori harus INCOME atau EXPENSE.' };
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) color = '#0f766e';
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Categories');
+      var catId = generateSequentialId(sheet, COL_CATEGORIES.CATEGORY_ID, 'CAT');
+      sheet.appendRow([catId, user.userId, name, type, 'tag', color, 'FALSE']);
+      writeAuditLog(user.userId, 'Categories', catId, 'CREATE_CATEGORY', null, { name: name, type: type, color: color });
+      SpreadsheetApp.flush();
+      invalidateUserCache(user.userId);
+      return { success: true, categoryId: catId };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Mengedit nama, tipe, dan warna kategori.
+ */
+function apiUpdateCategory(token, payload) {
+  try {
+    var user = requireAuth(token);
+    var catId = String((payload && payload.categoryId) || '').trim();
+    var name = String((payload && payload.name) || '').trim();
+    var type = String((payload && payload.type) || 'EXPENSE').trim().toUpperCase();
+    var color = String((payload && payload.color) || '#0f766e').trim();
+
+    if (!catId || name.length < 2) return { success: false, error: 'Nama kategori minimal 2 karakter.' };
+    if (type !== 'INCOME' && type !== 'EXPENSE') return { success: false, error: 'Tipe harus INCOME atau EXPENSE.' };
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) color = '#0f766e';
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Categories');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Kategori tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 7).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_CATEGORIES.CATEGORY_ID] === catId) {
+          if (rows[i][COL_CATEGORIES.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          var rowNum = i + 2;
+          sheet.getRange(rowNum, COL_CATEGORIES.NAME + 1).setValue(name);
+          sheet.getRange(rowNum, COL_CATEGORIES.TYPE + 1).setValue(type);
+          sheet.getRange(rowNum, COL_CATEGORIES.COLOR + 1).setValue(color);
+          writeAuditLog(user.userId, 'Categories', catId, 'EDIT_CATEGORY', null, { name: name, type: type, color: color });
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Kategori tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Endpoint: Menghapus kategori (ditolak jika masih dipakai transaksi aktif).
+ */
+function apiDeleteCategory(token, categoryId) {
+  try {
+    var user = requireAuth(token);
+    var cleanId = String(categoryId || '').trim();
+    if (!cleanId) return { success: false, error: 'categoryId tidak valid.' };
+
+    var trxSheet = getOrCreateSheet('Transactions');
+    if (trxSheet.getLastRow() > 1) {
+      var tRows = trxSheet.getRange(2, 1, trxSheet.getLastRow() - 1, 14).getDisplayValues();
+      for (var t = 0; t < tRows.length; t++) {
+        if (tRows[t][COL_TRX.USER_ID] === user.userId &&
+            String(tRows[t][COL_TRX.IS_DELETED]).toUpperCase() !== 'TRUE' &&
+            tRows[t][COL_TRX.CATEGORY_ID] === cleanId) {
+          return { success: false, error: 'Kategori masih digunakan oleh transaksi aktif. Ubah atau batalkan transaksi terkait terlebih dahulu.' };
+        }
+      }
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var sheet = getOrCreateSheet('Categories');
+      var lastRow = sheet.getLastRow();
+      if (lastRow <= 1) return { success: false, error: 'Kategori tidak ditemukan.' };
+      var rows = sheet.getRange(2, 1, lastRow - 1, 7).getDisplayValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i][COL_CATEGORIES.CATEGORY_ID] === cleanId) {
+          if (rows[i][COL_CATEGORIES.USER_ID] !== user.userId) return { success: false, error: 'UNAUTHORIZED: Akses ditolak.' };
+          sheet.deleteRow(i + 2);
+          writeAuditLog(user.userId, 'Categories', cleanId, 'DELETE_CATEGORY', { name: rows[i][COL_CATEGORIES.NAME] }, null);
+          SpreadsheetApp.flush();
+          invalidateUserCache(user.userId);
+          return { success: true };
+        }
+      }
+      return { success: false, error: 'Kategori tidak ditemukan.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
