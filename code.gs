@@ -180,6 +180,8 @@ function doPost(e) {
         apiSaveBudget: apiSaveBudget,
         apiCreateBill: apiCreateBill,
         apiPayBill: apiPayBill,
+        apiToggleBillCheck: apiToggleBillCheck,
+        apiDeleteBill: apiDeleteBill,
         apiGetWealthData: apiGetWealthData,
         apiCreateDebt: apiCreateDebt,
         apiPayDebt: apiPayDebt,
