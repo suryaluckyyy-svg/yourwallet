@@ -2268,8 +2268,12 @@
       var rl = rules[r];
       recHtml += '<div class="mini-wallet-row">' +
         '<div><div style="font-weight:600;">' + escapeHtml(rl.note || rl.ruleId) + ' (' + escapeHtml(rl.interval) + ')</div>' +
-        '<div class="wallet-meta">Berikutnya: ' + escapeHtml(rl.nextRunDate) + '</div></div>' +
-        '<span style="font-weight:700;">' + formatMoney(rl.amount, cur) + '</span>' +
+        '<div class="wallet-meta">Berikutnya: ' + escapeHtml(rl.nextRunDate) + (rl.isActive ? '' : ' &bull; Nonaktif') + '</div></div>' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
+          '<span style="font-weight:700;">' + formatMoney(rl.amount, cur) + '</span>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-recurring" data-id="' + escapeHtml(rl.ruleId) + '">Edit</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="delete-recurring" data-id="' + escapeHtml(rl.ruleId) + '">&times;</button>' +
+        '</div>' +
       '</div>';
     }
 
@@ -2355,48 +2359,83 @@
     });
   }
 
-  function openRecurringModal() {
+  function findRecurringInCache(ruleId) {
+    var list = (AppState.cache.integrations && AppState.cache.integrations.recurringRules) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].ruleId === ruleId) return list[i];
+    }
+    return null;
+  }
+
+  function openRecurringModal(rule) {
+    var isEdit = Boolean(rule);
     var data = AppState.cache.integrations || {};
     var wallets = data.wallets || [];
     var cats = data.categories || [];
     if (wallets.length === 0) { showToast('Buat minimal 1 Wallet terlebih dahulu.', 'error'); return; }
     var wOpts = '';
-    for (var w = 0; w < wallets.length; w++) wOpts += '<option value="' + escapeHtml(wallets[w].walletId) + '">' + escapeHtml(wallets[w].walletName) + '</option>';
+    for (var w = 0; w < wallets.length; w++) {
+      var selW = isEdit && wallets[w].walletId === rule.walletId ? ' selected' : '';
+      wOpts += '<option value="' + escapeHtml(wallets[w].walletId) + '"' + selW + '>' + escapeHtml(wallets[w].walletName) + '</option>';
+    }
     var cOpts = '';
-    for (var c = 0; c < cats.length; c++) cOpts += '<option value="' + escapeHtml(cats[c].categoryId) + '">' + escapeHtml(cats[c].name) + ' (' + escapeHtml(cats[c].type) + ')</option>';
-    var todayStr = new Date().toISOString().slice(0, 10);
+    for (var c = 0; c < cats.length; c++) {
+      var selC = isEdit && cats[c].categoryId === rule.categoryId ? ' selected' : '';
+      cOpts += '<option value="' + escapeHtml(cats[c].categoryId) + '"' + selC + '>' + escapeHtml(cats[c].name) + ' (' + escapeHtml(cats[c].type) + ')</option>';
+    }
+    var todayStr = isEdit ? escapeHtml(rule.nextRunDate) : new Date().toISOString().slice(0, 10);
+    var rType = isEdit ? rule.type : 'EXPENSE';
+    var rInt = isEdit ? rule.interval : 'MONTHLY';
+    var rAmt = isEdit ? rule.amount : '';
+    var rNote = isEdit ? escapeHtml(rule.note || '') : '';
 
     var bodyHtml = '<form id="recForm" onsubmit="event.preventDefault();">' +
-      '<div class="form-group"><label class="form-label" for="rcType">Tipe</label><select class="form-control" id="rcType"><option value="EXPENSE">EXPENSE</option><option value="INCOME">INCOME</option></select></div>' +
+      '<div class="form-group"><label class="form-label" for="rcType">Tipe</label><select class="form-control" id="rcType"><option value="EXPENSE"' + (rType === 'EXPENSE' ? ' selected' : '') + '>EXPENSE</option><option value="INCOME"' + (rType === 'INCOME' ? ' selected' : '') + '>INCOME</option></select></div>' +
       '<div class="form-group"><label class="form-label" for="rcWal">Wallet</label><select class="form-control" id="rcWal">' + wOpts + '</select></div>' +
       '<div class="form-group"><label class="form-label" for="rcCat">Kategori</label><select class="form-control" id="rcCat">' + cOpts + '</select></div>' +
-      '<div class="form-group"><label class="form-label" for="rcAmt">Nominal</label><input class="form-control" type="number" min="1" step="any" id="rcAmt" required /></div>' +
-      '<div class="form-group"><label class="form-label" for="rcInt">Interval</label><select class="form-control" id="rcInt"><option value="MONTHLY">Bulanan</option><option value="WEEKLY">Mingguan</option><option value="DAILY">Harian</option></select></div>' +
-      '<div class="form-group"><label class="form-label" for="rcDate">Tanggal Mulai</label><input class="form-control" type="date" id="rcDate" value="' + todayStr + '" required /></div>' +
-      '<div class="form-group"><label class="form-label" for="rcNote">Catatan</label><input class="form-control" id="rcNote" placeholder="Contoh: Gaji Bulanan, Langganan Cloud" /></div>' +
-      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveRec" class="btn btn-primary">Simpan Aturan</button></div>' +
+      '<div class="form-group"><label class="form-label" for="rcAmt">Nominal</label><input class="form-control" type="number" min="1" step="any" id="rcAmt" value="' + rAmt + '" required /></div>' +
+      '<div class="form-group"><label class="form-label" for="rcInt">Interval</label><select class="form-control" id="rcInt"><option value="MONTHLY"' + (rInt === 'MONTHLY' ? ' selected' : '') + '>Bulanan</option><option value="WEEKLY"' + (rInt === 'WEEKLY' ? ' selected' : '') + '>Mingguan</option><option value="DAILY"' + (rInt === 'DAILY' ? ' selected' : '') + '>Harian</option></select></div>' +
+      '<div class="form-group"><label class="form-label" for="rcDate">Tanggal Berikutnya</label><input class="form-control" type="date" id="rcDate" value="' + todayStr + '" required /></div>' +
+      '<div class="form-group"><label class="form-label" for="rcNote">Catatan</label><input class="form-control" id="rcNote" value="' + rNote + '" placeholder="Contoh: Gaji Bulanan, Langganan Cloud" /></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveRec" class="btn btn-primary">' + (isEdit ? 'Simpan Perubahan' : 'Simpan Aturan') + '</button></div>' +
     '</form>';
-    openModal('Tambah Transaksi Rutin', bodyHtml);
+    openModal(isEdit ? 'Edit Transaksi Rutin' : 'Tambah Transaksi Rutin', bodyHtml);
     document.getElementById('recForm').addEventListener('submit', function() {
       var btn = document.getElementById('btnSaveRec');
       btn.disabled = true;
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          if (res && res.success) { closeModal(); delete AppState.cache.integrations; loadIntegrationsData(); showToast('Aturan rutin disimpan.', 'success'); }
-          else showToast((res && res.error) || 'Gagal.', 'error');
-        })
-        .withFailureHandler(function(err) { btn.disabled = false; showToast(err.message, 'error'); })
-        .apiCreateRecurringRule(AppState.token, {
-          type: document.getElementById('rcType').value,
-          walletId: document.getElementById('rcWal').value,
-          categoryId: document.getElementById('rcCat').value,
-          amount: parseFloat(document.getElementById('rcAmt').value) || 0,
-          interval: document.getElementById('rcInt').value,
-          nextRunDate: document.getElementById('rcDate').value,
-          note: document.getElementById('rcNote').value
-        });
+      var payload = {
+        type: document.getElementById('rcType').value,
+        walletId: document.getElementById('rcWal').value,
+        categoryId: document.getElementById('rcCat').value,
+        amount: parseFloat(document.getElementById('rcAmt').value) || 0,
+        interval: document.getElementById('rcInt').value,
+        nextRunDate: document.getElementById('rcDate').value,
+        note: document.getElementById('rcNote').value
+      };
+      var onDone = function(res) {
+        btn.disabled = false;
+        if (res && res.success) { closeModal(); delete AppState.cache.integrations; loadIntegrationsData(); showToast(isEdit ? 'Aturan diperbarui.' : 'Aturan rutin disimpan.', 'success'); }
+        else showToast((res && res.error) || 'Gagal.', 'error');
+      };
+      var onFail = function(err) { btn.disabled = false; showToast(err.message, 'error'); };
+      if (isEdit) {
+        payload.ruleId = rule.ruleId;
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiUpdateRecurringRule(AppState.token, payload);
+      } else {
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiCreateRecurringRule(AppState.token, payload);
+      }
     });
+  }
+
+  function handleDeleteRecurring(ruleId) {
+    if (!hasGasBackend()) return;
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.success) { delete AppState.cache.integrations; loadIntegrationsData(); showToast('Aturan rutin dihapus.', 'success'); }
+        else showToast((res && res.error) || 'Gagal menghapus.', 'error');
+      })
+      .withFailureHandler(function(err) { showToast(err.message, 'error'); })
+      .apiDeleteRecurringRule(AppState.token, ruleId);
   }
 
   function handleExportCsv() {
@@ -2743,7 +2782,11 @@
           '<div class="progress-row">' +
             '<div class="progress-label-row">' +
               '<span>' + escapeHtml(b.categoryName) + ' (' + b.percentage + '%)</span>' +
-              '<span>' + formatMoney(b.spentAmount, cur) + ' / ' + formatMoney(b.limitAmount, cur) + '</span>' +
+              '<span style="display:flex;align-items:center;gap:6px;">' +
+                '<span>' + formatMoney(b.spentAmount, cur) + ' / ' + formatMoney(b.limitAmount, cur) + '</span>' +
+                '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-budget" data-id="' + escapeHtml(b.budgetId) + '">Edit</button>' +
+                '<button type="button" class="btn btn-secondary btn-sm" data-action="delete-budget" data-id="' + escapeHtml(b.budgetId) + '" aria-label="Hapus">&times;</button>' +
+              '</span>' +
             '</div>' +
             '<div class="progress-track"><div class="progress-fill" style="width:' + Math.min(b.percentage, 100) + '%;background:' + barColor + ';"></div></div>' +
           '</div>';
@@ -2774,6 +2817,7 @@
             '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
               '<span style="font-weight:700;' + (isPaid ? 'color:var(--text-muted);' : '') + '">' + formatMoney(bl.amount, cur) + '</span>' +
               payBtnHtml +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-bill" data-id="' + escapeHtml(bl.billId) + '">Edit</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="delete-bill" data-id="' + escapeHtml(bl.billId) + '" aria-label="Hapus">&times;</button>' +
             '</div>' +
           '</div>';
@@ -2801,7 +2845,24 @@
     document.getElementById('contentArea').innerHTML = html;
   }
 
-  function openBudgetModal() {
+  function findBudgetInCache(budgetId) {
+    var list = (AppState.cache.planning && AppState.cache.planning.budgets) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].budgetId === budgetId) return list[i];
+    }
+    return null;
+  }
+
+  function findBillInCache(billId) {
+    var list = (AppState.cache.planning && AppState.cache.planning.bills) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].billId === billId) return list[i];
+    }
+    return null;
+  }
+
+  function openBudgetModal(budget) {
+    var isEdit = Boolean(budget);
     var data = AppState.cache.planning || {};
     var cats = data.categories || [];
     if (cats.length === 0) {
@@ -2810,18 +2871,20 @@
     }
     var opts = '';
     for (var i = 0; i < cats.length; i++) {
-      opts += '<option value="' + escapeHtml(cats[i].categoryId) + '">' + escapeHtml(cats[i].name) + '</option>';
+      var sel = isEdit && cats[i].categoryId === budget.categoryId ? ' selected' : '';
+      opts += '<option value="' + escapeHtml(cats[i].categoryId) + '"' + sel + '>' + escapeHtml(cats[i].name) + '</option>';
     }
+    var limitVal = isEdit ? budget.limitAmount : '';
     var bodyHtml = '' +
       '<form id="budgetForm" onsubmit="event.preventDefault();">' +
-        '<div class="form-group"><label class="form-label" for="bdgCat">Kategori Pengeluaran</label><select class="form-control" id="bdgCat">' + opts + '</select></div>' +
-        '<div class="form-group"><label class="form-label" for="bdgLimit">Batas Anggaran Bulanan</label><input class="form-control" type="number" min="1" step="any" id="bdgLimit" required /></div>' +
+        '<div class="form-group"><label class="form-label" for="bdgCat">Kategori Pengeluaran</label><select class="form-control" id="bdgCat"' + (isEdit ? ' disabled' : '') + '>' + opts + '</select></div>' +
+        '<div class="form-group"><label class="form-label" for="bdgLimit">Batas Anggaran Bulanan</label><input class="form-control" type="number" min="1" step="any" id="bdgLimit" value="' + limitVal + '" required /></div>' +
         '<div style="display:flex;gap:10px;justify-content:flex-end;">' +
           '<button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>' +
-          '<button type="submit" id="btnSaveBudget" class="btn btn-primary">Simpan Budget</button>' +
+          '<button type="submit" id="btnSaveBudget" class="btn btn-primary">' + (isEdit ? 'Simpan Perubahan' : 'Simpan Budget') + '</button>' +
         '</div>' +
       '</form>';
-    openModal('Atur Anggaran Bulanan', bodyHtml);
+    openModal(isEdit ? 'Edit Anggaran Bulanan' : 'Atur Anggaran Bulanan', bodyHtml);
     document.getElementById('budgetForm').addEventListener('submit', function() {
       var btn = document.getElementById('btnSaveBudget');
       btn.disabled = true;
@@ -2832,69 +2895,95 @@
             closeModal();
             delete AppState.cache.planning;
             loadPlanningData();
-            showToast('Anggaran disimpan.', 'success');
+            showToast(isEdit ? 'Anggaran diperbarui.' : 'Anggaran disimpan.', 'success');
           } else {
             showToast((res && res.error) || 'Gagal menyimpan.', 'error');
           }
         })
         .withFailureHandler(function(err) { btn.disabled = false; showToast(err.message, 'error'); })
         .apiSaveBudget(AppState.token, {
-          categoryId: document.getElementById('bdgCat').value,
+          categoryId: isEdit ? budget.categoryId : document.getElementById('bdgCat').value,
           monthKey: AppState.dashboardMonth,
           limitAmount: parseFloat(document.getElementById('bdgLimit').value) || 0
         });
     });
   }
 
-  function openBillModal() {
+  function handleDeleteBudget(budgetId) {
+    if (!hasGasBackend()) return;
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.success) { delete AppState.cache.planning; loadPlanningData(); showToast('Budget dihapus.', 'success'); }
+        else showToast((res && res.error) || 'Gagal menghapus.', 'error');
+      })
+      .withFailureHandler(function(err) { showToast(err.message, 'error'); })
+      .apiDeleteBudget(AppState.token, budgetId);
+  }
+
+  function openBillModal(bill) {
+    var isEdit = Boolean(bill);
     var data = AppState.cache.planning || {};
     var wallets = data.wallets || [];
     var cats = data.categories || [];
     var wOpts = '<option value="">-- Tanpa Wallet (Checklist Manual) --</option>';
-    for (var w = 0; w < wallets.length; w++) wOpts += '<option value="' + escapeHtml(wallets[w].walletId) + '">' + escapeHtml(wallets[w].walletName) + '</option>';
+    for (var w = 0; w < wallets.length; w++) {
+      var selW = isEdit && wallets[w].walletId === bill.walletId ? ' selected' : '';
+      wOpts += '<option value="' + escapeHtml(wallets[w].walletId) + '"' + selW + '>' + escapeHtml(wallets[w].walletName) + '</option>';
+    }
     var cOpts = '<option value="">-- Opsional --</option>';
-    for (var c = 0; c < cats.length; c++) cOpts += '<option value="' + escapeHtml(cats[c].categoryId) + '">' + escapeHtml(cats[c].name) + '</option>';
-    var todayStr = new Date().toISOString().slice(0, 10);
+    for (var c = 0; c < cats.length; c++) {
+      var selC = isEdit && cats[c].categoryId === bill.categoryId ? ' selected' : '';
+      cOpts += '<option value="' + escapeHtml(cats[c].categoryId) + '"' + selC + '>' + escapeHtml(cats[c].name) + '</option>';
+    }
+    var titleVal = isEdit ? escapeHtml(bill.title) : '';
+    var amtVal = isEdit ? bill.amount : '';
+    var dueVal = isEdit ? escapeHtml(bill.dueDate) : new Date().toISOString().slice(0, 10);
+    var freqVal = isEdit ? bill.frequency : 'MONTHLY';
 
     var bodyHtml = '' +
       '<form id="billForm" onsubmit="event.preventDefault();">' +
-        '<div class="form-group"><label class="form-label" for="blTitle">Nama Tagihan</label><input class="form-control" type="text" id="blTitle" required placeholder="Contoh: Listrik PLN, Internet, Cicilan" /></div>' +
-        '<div class="form-group"><label class="form-label" for="blAmt">Nominal</label><input class="form-control" type="number" min="1" step="any" id="blAmt" required /></div>' +
-        '<div class="form-group"><label class="form-label" for="blDue">Jatuh Tempo</label><input class="form-control" type="date" id="blDue" value="' + todayStr + '" required /></div>' +
-        '<div class="form-group"><label class="form-label" for="blFreq">Frekuensi</label><select class="form-control" id="blFreq"><option value="MONTHLY">Bulanan</option><option value="ONCE">Sekali</option></select></div>' +
+        '<div class="form-group"><label class="form-label" for="blTitle">Nama Tagihan</label><input class="form-control" type="text" id="blTitle" value="' + titleVal + '" required placeholder="Contoh: Listrik PLN, Internet, Cicilan" /></div>' +
+        '<div class="form-group"><label class="form-label" for="blAmt">Nominal</label><input class="form-control" type="number" min="1" step="any" id="blAmt" value="' + amtVal + '" required /></div>' +
+        '<div class="form-group"><label class="form-label" for="blDue">Jatuh Tempo</label><input class="form-control" type="date" id="blDue" value="' + dueVal + '" required /></div>' +
+        '<div class="form-group"><label class="form-label" for="blFreq">Frekuensi</label><select class="form-control" id="blFreq"><option value="MONTHLY"' + (freqVal === 'MONTHLY' ? ' selected' : '') + '>Bulanan</option><option value="ONCE"' + (freqVal === 'ONCE' ? ' selected' : '') + '>Sekali</option></select></div>' +
         '<div class="form-group"><label class="form-label" for="blWallet">Wallet Pembayar (Opsional)</label><select class="form-control" id="blWallet">' + wOpts + '</select></div>' +
         '<div class="form-group"><label class="form-label" for="blCat">Kategori (Opsional)</label><select class="form-control" id="blCat">' + cOpts + '</select></div>' +
         '<div style="display:flex;gap:10px;justify-content:flex-end;">' +
           '<button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>' +
-          '<button type="submit" id="btnSaveBill" class="btn btn-primary">Simpan Tagihan</button>' +
+          '<button type="submit" id="btnSaveBill" class="btn btn-primary">' + (isEdit ? 'Simpan Perubahan' : 'Simpan Tagihan') + '</button>' +
         '</div>' +
       '</form>';
-    openModal('Tambah Tagihan Bulanan', bodyHtml);
+    openModal(isEdit ? 'Edit Tagihan Bulanan' : 'Tambah Tagihan Bulanan', bodyHtml);
     document.getElementById('billForm').addEventListener('submit', function() {
       var btn = document.getElementById('btnSaveBill');
       btn.disabled = true;
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          if (res && res.success) {
-            closeModal();
-            delete AppState.cache.planning;
-            loadPlanningData();
-            showToast('Tagihan ditambahkan.', 'success');
-          } else {
-            showToast((res && res.error) || 'Gagal menyimpan.', 'error');
-          }
-        })
-        .withFailureHandler(function(err) { btn.disabled = false; showToast(err.message, 'error'); })
-        .apiCreateBill(AppState.token, {
-          title: document.getElementById('blTitle').value,
-          walletId: document.getElementById('blWallet').value,
-          categoryId: document.getElementById('blCat').value,
-          amount: parseFloat(document.getElementById('blAmt').value) || 0,
-          dueDate: document.getElementById('blDue').value,
-          frequency: document.getElementById('blFreq').value,
-          remindDaysBefore: 3
-        });
+      var payload = {
+        title: document.getElementById('blTitle').value,
+        walletId: document.getElementById('blWallet').value,
+        categoryId: document.getElementById('blCat').value,
+        amount: parseFloat(document.getElementById('blAmt').value) || 0,
+        dueDate: document.getElementById('blDue').value,
+        frequency: document.getElementById('blFreq').value,
+        remindDaysBefore: 3
+      };
+      var onDone = function(res) {
+        btn.disabled = false;
+        if (res && res.success) {
+          closeModal();
+          delete AppState.cache.planning;
+          loadPlanningData();
+          showToast(isEdit ? 'Tagihan diperbarui.' : 'Tagihan ditambahkan.', 'success');
+        } else {
+          showToast((res && res.error) || 'Gagal menyimpan.', 'error');
+        }
+      };
+      var onFail = function(err) { btn.disabled = false; showToast(err.message, 'error'); };
+      if (isEdit) {
+        payload.billId = bill.billId;
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiUpdateBill(AppState.token, payload);
+      } else {
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiCreateBill(AppState.token, payload);
+      }
     });
   }
 
@@ -2992,8 +3081,9 @@
       dHtml += '<div class="mini-wallet-row">' +
         '<div><div style="font-weight:600;">' + escapeHtml(d.personName) + ' (' + escapeHtml(d.debtType) + ')</div>' +
         '<div class="wallet-meta">Terbayar: ' + formatMoney(d.paidAmount, cur) + ' / ' + formatMoney(d.totalAmount, cur) + '</div></div>' +
-        '<div style="display:flex;align-items:center;gap:8px;">' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
           '<span style="font-weight:700;">Sisa ' + formatMoney(rem, cur) + '</span>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-debt" data-id="' + escapeHtml(d.debtId) + '">Edit</button>' +
           (d.status === 'PAID' ? '<span class="status-badge">Lunas</span>' : '<button type="button" class="btn btn-secondary btn-sm" data-action="open-pay-debt" data-id="' + escapeHtml(d.debtId) + '">Bayar</button>') +
         '</div></div>';
     }
@@ -3005,7 +3095,10 @@
       sHtml += '<div class="mini-wallet-row">' +
         '<div><div style="font-weight:600;">' + escapeHtml(s.title) + ' (' + pct + '%)</div>' +
         '<div class="wallet-meta">' + formatMoney(s.currentAmount, cur) + ' / ' + formatMoney(s.targetAmount, cur) + '</div></div>' +
-        '<button type="button" class="btn btn-secondary btn-sm" data-action="open-deposit-saving" data-id="' + escapeHtml(s.savingId) + '">+ Setor</button>' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-saving" data-id="' + escapeHtml(s.savingId) + '">Edit</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-deposit-saving" data-id="' + escapeHtml(s.savingId) + '">+ Setor</button>' +
+        '</div>' +
       '</div>';
     }
 
@@ -3017,9 +3110,9 @@
       invHtml += '<div class="mini-wallet-row">' +
         '<div><div style="font-weight:600;">' + escapeHtml(iv.assetName) + ' (' + escapeHtml(iv.assetType) + ')</div>' +
         '<div class="wallet-meta">Modal: ' + formatMoney(iv.investedAmount, iv.currency) + ' &bull; <span style="color:' + pnlColor + ';">P/L: ' + formatMoney(pnl, iv.currency) + '</span></div></div>' +
-        '<div style="display:flex;align-items:center;gap:8px;">' +
+        '<div style="display:flex;align-items:center;gap:6px;">' +
           '<span style="font-weight:700;">' + formatMoney(iv.currentValue, iv.currency) + '</span>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-update-invest" data-id="' + escapeHtml(iv.investId) + '">Update</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="edit-invest" data-id="' + escapeHtml(iv.investId) + '">Edit</button>' +
         '</div></div>';
     }
 
@@ -3048,36 +3141,58 @@
     document.getElementById('contentArea').innerHTML = html;
   }
 
-  function openDebtModal() {
+  function findWealthItem(key, idField, idVal) {
+    var list = (AppState.cache.wealth && AppState.cache.wealth[key]) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i][idField] === idVal) return list[i];
+    }
+    return null;
+  }
+
+  function openDebtModal(debt) {
+    var isEdit = Boolean(debt);
     var wallets = (AppState.cache.wealth && AppState.cache.wealth.wallets) || [];
     var wOpts = '';
-    for (var i = 0; i < wallets.length; i++) wOpts += '<option value="' + escapeHtml(wallets[i].walletId) + '">' + escapeHtml(wallets[i].walletName) + '</option>';
+    for (var i = 0; i < wallets.length; i++) {
+      var selW = isEdit && wallets[i].walletId === debt.walletId ? ' selected' : '';
+      wOpts += '<option value="' + escapeHtml(wallets[i].walletId) + '"' + selW + '>' + escapeHtml(wallets[i].walletName) + '</option>';
+    }
+    var pVal = isEdit ? escapeHtml(debt.personName) : '';
+    var tVal = isEdit ? debt.debtType : 'PAYABLE';
+    var aVal = isEdit ? debt.totalAmount : '';
+    var dVal = isEdit ? escapeHtml(debt.dueDate || '') : '';
+
     var bodyHtml = '<form id="debtForm" onsubmit="event.preventDefault();">' +
-      '<div class="form-group"><label class="form-label" for="dbPerson">Nama Pihak</label><input class="form-control" id="dbPerson" required /></div>' +
-      '<div class="form-group"><label class="form-label" for="dbType">Tipe</label><select class="form-control" id="dbType"><option value="PAYABLE">PAYABLE (Utang Saya)</option><option value="RECEIVABLE">RECEIVABLE (Piutang)</option></select></div>' +
-      '<div class="form-group"><label class="form-label" for="dbAmt">Nominal</label><input class="form-control" type="number" min="1" step="any" id="dbAmt" required /></div>' +
-      '<div class="form-group"><label class="form-label" for="dbDue">Jatuh Tempo</label><input class="form-control" type="date" id="dbDue" /></div>' +
+      '<div class="form-group"><label class="form-label" for="dbPerson">Nama Pihak</label><input class="form-control" id="dbPerson" value="' + pVal + '" required /></div>' +
+      '<div class="form-group"><label class="form-label" for="dbType">Tipe</label><select class="form-control" id="dbType"><option value="PAYABLE"' + (tVal === 'PAYABLE' ? ' selected' : '') + '>PAYABLE (Utang Saya)</option><option value="RECEIVABLE"' + (tVal === 'RECEIVABLE' ? ' selected' : '') + '>RECEIVABLE (Piutang)</option></select></div>' +
+      '<div class="form-group"><label class="form-label" for="dbAmt">Nominal</label><input class="form-control" type="number" min="1" step="any" id="dbAmt" value="' + aVal + '" required /></div>' +
+      '<div class="form-group"><label class="form-label" for="dbDue">Jatuh Tempo</label><input class="form-control" type="date" id="dbDue" value="' + dVal + '" /></div>' +
       '<div class="form-group"><label class="form-label" for="dbWal">Wallet Terkait</label><select class="form-control" id="dbWal">' + wOpts + '</select></div>' +
-      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveDebt" class="btn btn-primary">Simpan</button></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveDebt" class="btn btn-primary">' + (isEdit ? 'Simpan Perubahan' : 'Simpan') + '</button></div>' +
     '</form>';
-    openModal('Catat Utang / Piutang', bodyHtml);
+    openModal(isEdit ? 'Edit Utang / Piutang' : 'Catat Utang / Piutang', bodyHtml);
     document.getElementById('debtForm').addEventListener('submit', function() {
       var btn = document.getElementById('btnSaveDebt');
       btn.disabled = true;
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          if (res && res.success) { closeModal(); delete AppState.cache.wealth; delete AppState.cache.dashboard; loadWealthData(); showToast('Tersimpan.', 'success'); }
-          else showToast((res && res.error) || 'Gagal.', 'error');
-        })
-        .withFailureHandler(function(err) { btn.disabled = false; showToast(err.message, 'error'); })
-        .apiCreateDebt(AppState.token, {
-          personName: document.getElementById('dbPerson').value,
-          debtType: document.getElementById('dbType').value,
-          totalAmount: parseFloat(document.getElementById('dbAmt').value) || 0,
-          dueDate: document.getElementById('dbDue').value,
-          walletId: document.getElementById('dbWal').value
-        });
+      var payload = {
+        personName: document.getElementById('dbPerson').value,
+        debtType: document.getElementById('dbType').value,
+        totalAmount: parseFloat(document.getElementById('dbAmt').value) || 0,
+        dueDate: document.getElementById('dbDue').value,
+        walletId: document.getElementById('dbWal').value
+      };
+      var onDone = function(res) {
+        btn.disabled = false;
+        if (res && res.success) { closeModal(); delete AppState.cache.wealth; delete AppState.cache.dashboard; loadWealthData(); showToast(isEdit ? 'Diperbarui.' : 'Tersimpan.', 'success'); }
+        else showToast((res && res.error) || 'Gagal.', 'error');
+      };
+      var onFail = function(err) { btn.disabled = false; showToast(err.message, 'error'); };
+      if (isEdit) {
+        payload.debtId = debt.debtId;
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiUpdateDebt(AppState.token, payload);
+      } else {
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiCreateDebt(AppState.token, payload);
+      }
     });
   }
 
@@ -3109,34 +3224,47 @@
     });
   }
 
-  function openSavingModal() {
+  function openSavingModal(saving) {
+    var isEdit = Boolean(saving);
     var wallets = (AppState.cache.wealth && AppState.cache.wealth.wallets) || [];
     var wOpts = '';
-    for (var i = 0; i < wallets.length; i++) wOpts += '<option value="' + escapeHtml(wallets[i].walletId) + '">' + escapeHtml(wallets[i].walletName) + '</option>';
+    for (var i = 0; i < wallets.length; i++) {
+      var selW = isEdit && wallets[i].walletId === saving.walletId ? ' selected' : '';
+      wOpts += '<option value="' + escapeHtml(wallets[i].walletId) + '"' + selW + '>' + escapeHtml(wallets[i].walletName) + '</option>';
+    }
+    var tVal = isEdit ? escapeHtml(saving.title) : '';
+    var amtVal = isEdit ? saving.targetAmount : '';
+    var dVal = isEdit ? escapeHtml(saving.targetDate || '') : '';
+
     var bodyHtml = '<form id="savingForm" onsubmit="event.preventDefault();">' +
-      '<div class="form-group"><label class="form-label" for="svTitle">Nama Tabungan</label><input class="form-control" id="svTitle" required placeholder="Contoh: Dana Darurat" /></div>' +
+      '<div class="form-group"><label class="form-label" for="svTitle">Nama Tabungan</label><input class="form-control" id="svTitle" value="' + tVal + '" required placeholder="Contoh: Dana Darurat" /></div>' +
       '<div class="form-group"><label class="form-label" for="svWal">Wallet Penampung</label><select class="form-control" id="svWal">' + wOpts + '</select></div>' +
-      '<div class="form-group"><label class="form-label" for="svTarget">Target Nominal</label><input class="form-control" type="number" min="1" step="any" id="svTarget" required /></div>' +
-      '<div class="form-group"><label class="form-label" for="svDate">Target Tanggal</label><input class="form-control" type="date" id="svDate" /></div>' +
-      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveSav" class="btn btn-primary">Simpan</button></div>' +
+      '<div class="form-group"><label class="form-label" for="svTarget">Target Nominal</label><input class="form-control" type="number" min="1" step="any" id="svTarget" value="' + amtVal + '" required /></div>' +
+      '<div class="form-group"><label class="form-label" for="svDate">Target Tanggal</label><input class="form-control" type="date" id="svDate" value="' + dVal + '" /></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveSav" class="btn btn-primary">' + (isEdit ? 'Simpan Perubahan' : 'Simpan') + '</button></div>' +
     '</form>';
-    openModal('Tambah Kantong Tabungan', bodyHtml);
+    openModal(isEdit ? 'Edit Tabungan' : 'Tambah Kantong Tabungan', bodyHtml);
     document.getElementById('savingForm').addEventListener('submit', function() {
       var btn = document.getElementById('btnSaveSav');
       btn.disabled = true;
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          if (res && res.success) { closeModal(); delete AppState.cache.wealth; loadWealthData(); showToast('Tabungan dibuat.', 'success'); }
-          else showToast((res && res.error) || 'Gagal.', 'error');
-        })
-        .withFailureHandler(function(err) { btn.disabled = false; showToast(err.message, 'error'); })
-        .apiCreateSaving(AppState.token, {
-          title: document.getElementById('svTitle').value,
-          walletId: document.getElementById('svWal').value,
-          targetAmount: parseFloat(document.getElementById('svTarget').value) || 0,
-          targetDate: document.getElementById('svDate').value
-        });
+      var payload = {
+        title: document.getElementById('svTitle').value,
+        walletId: document.getElementById('svWal').value,
+        targetAmount: parseFloat(document.getElementById('svTarget').value) || 0,
+        targetDate: document.getElementById('svDate').value
+      };
+      var onDone = function(res) {
+        btn.disabled = false;
+        if (res && res.success) { closeModal(); delete AppState.cache.wealth; loadWealthData(); showToast(isEdit ? 'Tabungan diperbarui.' : 'Tabungan dibuat.', 'success'); }
+        else showToast((res && res.error) || 'Gagal.', 'error');
+      };
+      var onFail = function(err) { btn.disabled = false; showToast(err.message, 'error'); };
+      if (isEdit) {
+        payload.savingId = saving.savingId;
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiUpdateSaving(AppState.token, payload);
+      } else {
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiCreateSaving(AppState.token, payload);
+      }
     });
   }
 
@@ -3168,33 +3296,50 @@
     });
   }
 
-  function openInvestModal() {
+  function openInvestModal(invest) {
+    var isEdit = Boolean(invest);
     var cur = (AppState.user && AppState.user.baseCurrency) || 'IDR';
+    var nVal = isEdit ? escapeHtml(invest.assetName) : '';
+    var tVal = isEdit ? invest.assetType : 'STOCK';
+    var mVal = isEdit ? invest.investedAmount : '';
+    var cVal = isEdit ? invest.currentValue : '';
+
     var bodyHtml = '<form id="investForm" onsubmit="event.preventDefault();">' +
-      '<div class="form-group"><label class="form-label" for="ivName">Nama Aset</label><input class="form-control" id="ivName" required placeholder="Contoh: BBCA, Emas Antam, Reksadana" /></div>' +
-      '<div class="form-group"><label class="form-label" for="ivType">Tipe</label><select class="form-control" id="ivType"><option value="STOCK">Saham</option><option value="MUTUAL_FUND">Reksadana</option><option value="GOLD">Emas</option><option value="CRYPTO">Crypto</option><option value="DEPOSIT">Deposito</option></select></div>' +
-      '<div class="form-group"><label class="form-label" for="ivModal">Modal Investasi</label><input class="form-control" type="number" min="1" step="any" id="ivModal" required /></div>' +
-      '<div class="form-group"><label class="form-label" for="ivVal">Nilai Pasar Saat Ini</label><input class="form-control" type="number" min="0" step="any" id="ivVal" required /></div>' +
-      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveInv" class="btn btn-primary">Simpan Aset</button></div>' +
+      '<div class="form-group"><label class="form-label" for="ivName">Nama Aset</label><input class="form-control" id="ivName" value="' + nVal + '" required placeholder="Contoh: BBCA, Emas Antam, Reksadana" /></div>' +
+      '<div class="form-group"><label class="form-label" for="ivType">Tipe</label><select class="form-control" id="ivType">' +
+        '<option value="STOCK"' + (tVal === 'STOCK' ? ' selected' : '') + '>Saham</option>' +
+        '<option value="MUTUAL_FUND"' + (tVal === 'MUTUAL_FUND' ? ' selected' : '') + '>Reksadana</option>' +
+        '<option value="GOLD"' + (tVal === 'GOLD' ? ' selected' : '') + '>Emas</option>' +
+        '<option value="CRYPTO"' + (tVal === 'CRYPTO' ? ' selected' : '') + '>Crypto</option>' +
+        '<option value="DEPOSIT"' + (tVal === 'DEPOSIT' ? ' selected' : '') + '>Deposito</option>' +
+      '</select></div>' +
+      '<div class="form-group"><label class="form-label" for="ivModal">Modal Investasi</label><input class="form-control" type="number" min="1" step="any" id="ivModal" value="' + mVal + '" required /></div>' +
+      '<div class="form-group"><label class="form-label" for="ivVal">Nilai Pasar Saat Ini</label><input class="form-control" type="number" min="0" step="any" id="ivVal" value="' + cVal + '" required /></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button><button type="submit" id="btnSaveInv" class="btn btn-primary">' + (isEdit ? 'Simpan Perubahan' : 'Simpan Aset') + '</button></div>' +
     '</form>';
-    openModal('Tambah Aset Investasi', bodyHtml);
+    openModal(isEdit ? 'Edit Aset Investasi' : 'Tambah Aset Investasi', bodyHtml);
     document.getElementById('investForm').addEventListener('submit', function() {
       var btn = document.getElementById('btnSaveInv');
       btn.disabled = true;
-      google.script.run
-        .withSuccessHandler(function(res) {
-          btn.disabled = false;
-          if (res && res.success) { closeModal(); delete AppState.cache.wealth; delete AppState.cache.dashboard; loadWealthData(); showToast('Aset ditambahkan.', 'success'); }
-          else showToast((res && res.error) || 'Gagal.', 'error');
-        })
-        .withFailureHandler(function(err) { btn.disabled = false; showToast(err.message, 'error'); })
-        .apiCreateInvestment(AppState.token, {
-          assetName: document.getElementById('ivName').value,
-          assetType: document.getElementById('ivType').value,
-          investedAmount: parseFloat(document.getElementById('ivModal').value) || 0,
-          currentValue: parseFloat(document.getElementById('ivVal').value) || 0,
-          currency: cur
-        });
+      var payload = {
+        assetName: document.getElementById('ivName').value,
+        assetType: document.getElementById('ivType').value,
+        investedAmount: parseFloat(document.getElementById('ivModal').value) || 0,
+        currentValue: parseFloat(document.getElementById('ivVal').value) || 0,
+        currency: cur
+      };
+      var onDone = function(res) {
+        btn.disabled = false;
+        if (res && res.success) { closeModal(); delete AppState.cache.wealth; delete AppState.cache.dashboard; loadWealthData(); showToast(isEdit ? 'Aset diperbarui.' : 'Aset ditambahkan.', 'success'); }
+        else showToast((res && res.error) || 'Gagal.', 'error');
+      };
+      var onFail = function(err) { btn.disabled = false; showToast(err.message, 'error'); };
+      if (isEdit) {
+        payload.investId = invest.investId;
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiUpdateInvestment(AppState.token, payload);
+      } else {
+        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).apiCreateInvestment(AppState.token, payload);
+      }
     });
   }
 
@@ -3595,22 +3740,30 @@
         loadTransactions(true);
       }
       else if (action === 'confirm-void-trx') openVoidTrxConfirm(id);
-      else if (action === 'open-budget-modal') openBudgetModal();
-      else if (action === 'open-bill-modal') openBillModal();
+      else if (action === 'open-budget-modal') openBudgetModal(null);
+      else if (action === 'edit-budget') openBudgetModal(findBudgetInCache(id));
+      else if (action === 'delete-budget') handleDeleteBudget(id);
+      else if (action === 'open-bill-modal') openBillModal(null);
+      else if (action === 'edit-bill') openBillModal(findBillInCache(id));
       else if (action === 'pay-bill') handlePayBill(id);
       else if (action === 'toggle-bill-check') handleToggleBillCheck(id);
       else if (action === 'delete-bill') handleDeleteBill(id);
-      else if (action === 'open-debt-modal') openDebtModal();
+      else if (action === 'open-debt-modal') openDebtModal(null);
+      else if (action === 'edit-debt') openDebtModal(findWealthItem('debts', 'debtId', id));
       else if (action === 'open-pay-debt') openPayDebtModal(id);
-      else if (action === 'open-saving-modal') openSavingModal();
+      else if (action === 'open-saving-modal') openSavingModal(null);
+      else if (action === 'edit-saving') openSavingModal(findWealthItem('savings', 'savingId', id));
       else if (action === 'open-deposit-saving') openDepositSavingModal(id);
-      else if (action === 'open-invest-modal') openInvestModal();
+      else if (action === 'open-invest-modal') openInvestModal(null);
+      else if (action === 'edit-invest') openInvestModal(findWealthItem('investments', 'investId', id));
       else if (action === 'open-update-invest') openUpdateInvestModal(id);
       else if (action === 'save-monthly-snapshot') handleSaveSnapshot();
       else if (action === 'open-goal-modal') openGoalModal(null);
       else if (action === 'edit-goal') openGoalModal(findGoalInCache(id));
       else if (action === 'open-goal-progress') openGoalProgressModal(id);
-      else if (action === 'open-recurring-modal') openRecurringModal();
+      else if (action === 'open-recurring-modal') openRecurringModal(null);
+      else if (action === 'edit-recurring') openRecurringModal(findRecurringInCache(id));
+      else if (action === 'delete-recurring') handleDeleteRecurring(id);
       else if (action === 'export-csv') handleExportCsv();
       else if (action === 'run-reminders-now') handleRunRemindersNow();
       else if (action === 'generate-n8n-key') handleGenerateN8nKey();
