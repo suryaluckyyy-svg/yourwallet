@@ -214,6 +214,68 @@
     showToast('Anda telah keluar dari sistem.', 'success');
   }
 
+  function getWalletVisual(walletName, walletType) {
+    var name = String(walletName || '').toLowerCase();
+    var type = String(walletType || 'BANK').toUpperCase();
+
+    var brandRules = [
+      { key: ['bsi', 'syariah indonesia'], color: '#00a39d', bg: '#e6f7f6', icon: 'bank' },
+      { key: ['jago'], color: '#f59e0b', bg: '#fef3c7', icon: 'bank' },
+      { key: ['bca'], color: '#0066ae', bg: '#e0f2fe', icon: 'bank' },
+      { key: ['mandiri'], color: '#003d79', bg: '#e0e7ff', icon: 'bank' },
+      { key: ['bri'], color: '#00529c', bg: '#dbeafe', icon: 'bank' },
+      { key: ['bni'], color: '#f15a23', bg: '#ffedd5', icon: 'bank' },
+      { key: ['seabank'], color: '#ff5722', bg: '#ffe4e6', icon: 'bank' },
+      { key: ['gopay'], color: '#00aed6', bg: '#e0f7fa', icon: 'ewallet' },
+      { key: ['dana'], color: '#118eea', bg: '#e0f2fe', icon: 'ewallet' },
+      { key: ['ovo'], color: '#4c3494', bg: '#ede9fe', icon: 'ewallet' },
+      { key: ['shopee'], color: '#ee4d2d', bg: '#fee2e2', icon: 'ewallet' },
+      { key: ['linkaja'], color: '#e11d48', bg: '#ffe4e6', icon: 'ewallet' },
+      { key: ['cash', 'tunai', 'dompet'], color: '#059669', bg: '#d1fae5', icon: 'cash' }
+    ];
+
+    var matched = null;
+    for (var i = 0; i < brandRules.length; i++) {
+      for (var k = 0; k < brandRules[i].key.length; k++) {
+        if (name.indexOf(brandRules[i].key[k]) !== -1) {
+          matched = brandRules[i];
+          break;
+        }
+      }
+      if (matched) break;
+    }
+
+    if (!matched) {
+      var palette = [
+        { color: '#115e59', bg: '#ccfbf1' },
+        { color: '#4f46e5', bg: '#e0e7ff' },
+        { color: '#0284c7', bg: '#e0f2fe' },
+        { color: '#7c3aed', bg: '#ede9fe' },
+        { color: '#db2777', bg: '#fce7f3' },
+        { color: '#d97706', bg: '#fef3c7' }
+      ];
+      var hash = 0;
+      for (var c = 0; c < name.length; c++) hash = (hash * 31 + name.charCodeAt(c)) % palette.length;
+      var pick = palette[Math.abs(hash)];
+      var iconKind = type === 'CASH' ? 'cash' : (type === 'EWALLET' ? 'ewallet' : (type === 'INVESTMENT' ? 'invest' : (type === 'CREDIT' ? 'credit' : 'bank')));
+      matched = { color: pick.color, bg: pick.bg, icon: iconKind };
+    }
+
+    var svgs = {
+      bank: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M3 10h18"/><path d="M5 6l7-3 7 3"/><path d="M4 10v11"/><path d="M20 10v11"/><path d="M8 14v3"/><path d="M12 14v3"/><path d="M16 14v3"/></svg>',
+      ewallet: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>',
+      cash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>',
+      invest: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
+      credit: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>'
+    };
+
+    return {
+      color: matched.color,
+      bg: matched.bg,
+      svg: svgs[matched.icon] || svgs.bank
+    };
+  }
+
   function renderDashboardView(data) {
     var summary = (data && data.summary) || {
       netWorth: 0,
@@ -256,11 +318,15 @@
     } else {
       for (var w = 0; w < wallets.length; w++) {
         var wl = wallets[w];
+        var vis = getWalletVisual(wl.walletName, wl.walletType);
         walletsHtml += '' +
           '<div class="mini-wallet-row">' +
-            '<div>' +
-              '<div style="font-weight:600;">' + escapeHtml(wl.walletName) + '</div>' +
-              '<div class="wallet-meta">' + escapeHtml(wl.walletType) + ' &bull; ' + escapeHtml(wl.currency) + '</div>' +
+            '<div class="wallet-brand-wrap">' +
+              '<span class="wallet-logo-badge sm" style="background:' + vis.color + ';">' + vis.svg + '</span>' +
+              '<div>' +
+                '<div style="font-weight:600;">' + escapeHtml(wl.walletName) + '</div>' +
+                '<div class="wallet-meta">' + escapeHtml(wl.walletType) + ' &bull; ' + escapeHtml(wl.currency) + '</div>' +
+              '</div>' +
             '</div>' +
             '<div style="text-align:right;">' +
               '<div style="font-weight:700;">' + formatMoney(wl.balance, wl.currency) + '</div>' +
@@ -555,6 +621,7 @@
     } else {
       for (var i = 0; i < wallets.length; i++) {
         var w = wallets[i];
+        var visW = getWalletVisual(w.walletName, w.walletType);
         var archivedCls = w.isArchived ? ' archived' : '';
         var archiveLabel = w.isArchived ? 'Aktifkan' : 'Arsipkan';
         var equivHtml = '';
@@ -565,13 +632,16 @@
         }
 
         cardsHtml += '' +
-          '<div class="wallet-card' + archivedCls + '">' +
+          '<div class="wallet-card' + archivedCls + '" style="border-left:4px solid ' + visW.color + ';">' +
             '<div class="wallet-top">' +
-              '<div>' +
-                '<div class="wallet-name">' + escapeHtml(w.walletName) + '</div>' +
-                '<div class="wallet-meta">' + escapeHtml(w.walletId) + '</div>' +
+              '<div class="wallet-brand-wrap">' +
+                '<span class="wallet-logo-badge" style="background:' + visW.color + ';">' + visW.svg + '</span>' +
+                '<div style="min-width:0;">' +
+                  '<div class="wallet-name">' + escapeHtml(w.walletName) + '</div>' +
+                  '<div class="wallet-meta">' + escapeHtml(w.walletId) + '</div>' +
+                '</div>' +
               '</div>' +
-              '<span class="type-badge">' + escapeHtml(w.walletType) + '</span>' +
+              '<span class="type-badge" style="background:' + visW.bg + ';color:' + visW.color + ';">' + escapeHtml(w.walletType) + '</span>' +
             '</div>' +
             '<div class="wallet-balance">' + formatMoney(w.balance, w.currency) + '</div>' +
             equivHtml +
